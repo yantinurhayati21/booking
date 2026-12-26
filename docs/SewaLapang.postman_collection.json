@@ -1,0 +1,810 @@
+{
+  "info": {
+    "name": "SewaLapang API",
+    "description": "Contract tests for the SewaLapang API. Run in order (Collection Runner or `npx newman run docs/SewaLapang.postman_collection.json`). Needs the API running with the demo admin (SEED_DEMO=true). Each run registers its own customer and court, so it can be repeated.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8082/api"
+    },
+    {
+      "key": "adminToken",
+      "value": ""
+    },
+    {
+      "key": "customerToken",
+      "value": ""
+    },
+    {
+      "key": "customerId",
+      "value": ""
+    },
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "courtId",
+      "value": ""
+    },
+    {
+      "key": "courtName",
+      "value": ""
+    },
+    {
+      "key": "date",
+      "value": ""
+    },
+    {
+      "key": "bookingId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/health"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 and database up', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().database).to.eql('up');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Venue rules (public)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/venue"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const v = pm.response.json();",
+              "pm.test('opening hours, hold time and cancel policy', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(v.open_hour).to.be.below(v.close_hour);",
+              "  pm.expect(v.hold_minutes).to.be.above(0);",
+              "  pm.expect(v.timezone).to.eql('Asia/Jakarta');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login - wrong password is rejected",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\":\"admin@sewalapang.test\",\"password\":\"salah-sekali\"}"
+        },
+        "url": "{{baseUrl}}/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401 with a generic message', () => {",
+              "  pm.response.to.have.status(401);",
+              "  pm.expect(pm.response.json().error.message).to.eql('Email atau kata sandi salah');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login - admin",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\":\"admin@sewalapang.test\",\"password\":\"demo12345\"}"
+        },
+        "url": "{{baseUrl}}/auth/login"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const b = pm.response.json();",
+              "pm.test('200 with token, role admin, no password hash', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(b.user.role).to.eql('admin');",
+              "  pm.expect(b.user).to.not.have.property('password_hash');",
+              "});",
+              "pm.collectionVariables.set('adminToken', b.token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Register - new customer",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Penguji Postman\",\"email\":\"{{email}}\",\"phone\":\"+62 812 3456 7890\",\"password\":\"password123\"}"
+        },
+        "url": "{{baseUrl}}/auth/register"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.collectionVariables.set('email', `postman-${Date.now()}@test.local`);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const b = pm.response.json();",
+              "pm.test('201, always a customer, phone normalised', () => {",
+              "  pm.response.to.have.status(201);",
+              "  pm.expect(b.user.role).to.eql('customer');",
+              "  pm.expect(b.user.phone).to.eql('081234567890');",
+              "});",
+              "pm.collectionVariables.set('customerToken', b.token);",
+              "pm.collectionVariables.set('customerId', b.user.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Register - same email in other case is refused",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Penguji Lagi\",\"email\":\"{{upper}}\",\"phone\":\"081234567891\",\"password\":\"password123\"}"
+        },
+        "url": "{{baseUrl}}/auth/register"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.variables.set('upper', pm.collectionVariables.get('email').toUpperCase());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('422 on the email field', () => {",
+              "  pm.response.to.have.status(422);",
+              "  pm.expect(pm.response.json().error.fields).to.have.property('email');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Register - cannot choose a role",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Penyusup\",\"email\":\"role@test.local\",\"phone\":\"081234567892\",\"password\":\"password123\",\"role\":\"admin\"}"
+        },
+        "url": "{{baseUrl}}/auth/register"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400: unknown field', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "No token - 401",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/bookings"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customer cannot add a court - 403",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{customerToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Lapangan Liar\",\"sport\":\"futsal\",\"price_hour\":1000}"
+        },
+        "url": "{{baseUrl}}/courts"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin adds a court for this run",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"{{courtName}}\",\"sport\":\"futsal\",\"price_hour\":100000,\"peak_price_hour\":150000,\"sort_order\":99}"
+        },
+        "url": "{{baseUrl}}/courts"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "// A booking date 3 days ahead in Jakarta, and whether it is a weekend (all hours peak).",
+              "const d = new Date(Date.now() + 7 * 3600e3 + 3 * 86400e3).toISOString().slice(0, 10);",
+              "pm.collectionVariables.set('date', d);",
+              "pm.collectionVariables.set('courtName', `Postman ${Date.now()}`);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('courtId', pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Court with peak price below normal - 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Murah Sekali\",\"sport\":\"golf\",\"price_hour\":100000,\"peak_price_hour\":50000}"
+        },
+        "url": "{{baseUrl}}/courts"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const f = pm.response.json().error.fields;",
+              "pm.test('422 on sport and peak_price_hour', () => {",
+              "  pm.response.to.have.status(422);",
+              "  pm.expect(f).to.have.property('sport');",
+              "  pm.expect(f).to.have.property('peak_price_hour');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Booking - client cannot send a price",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{customerToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"court_id\":{{courtId}},\"date\":\"{{date}}\",\"start_hour\":16,\"hours\":2,\"total\":1}"
+        },
+        "url": "{{baseUrl}}/bookings"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400: prices come from the server', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Booking - outside opening hours and too long - 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{customerToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"court_id\":{{courtId}},\"date\":\"{{date}}\",\"start_hour\":5,\"hours\":5}"
+        },
+        "url": "{{baseUrl}}/bookings"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const f = pm.response.json().error.fields;",
+              "pm.test('422 on start_hour and hours', () => {",
+              "  pm.response.to.have.status(422);",
+              "  pm.expect(f).to.have.property('start_hour');",
+              "  pm.expect(f).to.have.property('hours');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Booking - customer books 16.00-18.00",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{customerToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"court_id\":{{courtId}},\"date\":\"{{date}}\",\"start_hour\":16,\"hours\":2,\"note\":\"Postman\"}"
+        },
+        "url": "{{baseUrl}}/bookings"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const b = pm.response.json();",
+              "const wd = new Date(pm.collectionVariables.get('date') + 'T12:00:00Z').getUTCDay();",
+              "const expected = (wd === 0 || wd === 6) ? 300000 : 250000; // 16.00 normal + 17.00 peak on weekdays",
+              "pm.test('201, pending with a hold, price from the server', () => {",
+              "  pm.response.to.have.status(201);",
+              "  pm.expect(b.status).to.eql('pending');",
+              "  pm.expect(b.hold_expires_at).to.be.a('string');",
+              "  pm.expect(b.total).to.eql(expected);",
+              "  pm.expect(b.code).to.match(/^SL-[A-Z2-9]{6}$/);",
+              "});",
+              "pm.collectionVariables.set('bookingId', b.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Overlap - even an admin walk-in is refused - 409",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"court_id\":{{courtId}},\"date\":\"{{date}}\",\"start_hour\":17,\"hours\":1,\"customer_name\":\"Pak Joko\"}"
+        },
+        "url": "{{baseUrl}}/bookings"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('409 slot_taken', () => {",
+              "  pm.response.to.have.status(409);",
+              "  pm.expect(pm.response.json().error.code).to.eql('slot_taken');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Adjacent hour is fine (18.00, walk-in)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"court_id\":{{courtId}},\"date\":\"{{date}}\",\"start_hour\":18,\"hours\":1,\"customer_name\":\"Pak Joko\",\"customer_phone\":\"0812-9876-0002\"}"
+        },
+        "url": "{{baseUrl}}/bookings"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const b = pm.response.json();",
+              "pm.test('201, paid at the desk, walk-in', () => {",
+              "  pm.response.to.have.status(201);",
+              "  pm.expect(b.status).to.eql('confirmed');",
+              "  pm.expect(b.walk_in).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Availability as guest - taken, but no names",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/availability?date={{date}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const court = pm.response.json().courts.find(c => c.id === Number(pm.collectionVariables.get('courtId')));",
+              "const at = h => court.slots.find(s => s.hour === h);",
+              "pm.test('16.00 held, 18.00 booked, no booking details', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(at(16).status).to.eql('held');",
+              "  pm.expect(at(18).status).to.eql('booked');",
+              "  pm.expect(at(16)).to.not.have.property('booking');",
+              "  pm.expect(at(19).status).to.eql('free');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customer sees only their own bookings",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{customerToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/bookings"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const l = pm.response.json();",
+              "const me = Number(pm.collectionVariables.get('customerId'));",
+              "pm.test('every booking is mine', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(l.total).to.eql(1);",
+              "  l.items.forEach(b => pm.expect(b.user_id).to.eql(me));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customer cannot confirm payment - 403",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{customerToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/bookings/{{bookingId}}/confirm"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('403', () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin confirms payment",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/bookings/{{bookingId}}/confirm"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const b = pm.response.json();",
+              "pm.test('confirmed, paid, no hold', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(b.status).to.eql('confirmed');",
+              "  pm.expect(b.paid_at).to.be.a('string');",
+              "  pm.expect(b.hold_expires_at).to.eql(null);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Confirming twice - 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/bookings/{{bookingId}}/confirm"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('422', () => pm.response.to.have.status(422));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customer cancels a paid booking 3 days ahead",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{customerToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"reason\":\"Tim tidak lengkap\"}"
+        },
+        "url": "{{baseUrl}}/bookings/{{bookingId}}/cancel"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const b = pm.response.json();",
+              "pm.test('cancelled by the customer', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(b.status).to.eql('cancelled');",
+              "  pm.expect(b.cancelled_by).to.eql('customer');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Report summary",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/reports/summary"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const s = pm.response.json();",
+              "pm.test('30 days, heatmap of 7 days x open hours', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(s.days.length).to.eql(30);",
+              "  pm.expect(s.heatmap.length % 7).to.eql(0);",
+              "  pm.expect(s.occupancy).to.be.within(0, 1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Report with from after to - 400",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/reports/summary?from=2026-12-10&to=2026-12-01"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
