@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the container image has no timezone files; embed them
@@ -63,6 +64,47 @@ func run(log *slog.Logger) error {
 		}
 		return nil
 	}
+
+	// Listen before the database is ready: a serverless host gives up on a
+	// server that does not accept connections within seconds, and a daily
+	// reset can take longer. Until setup is done every request gets a 503.
+	var ready atomic.Bool
+	router := api.NewRouter(api.Deps{
+		Store:       st,
+		Tokens:      auth.NewTokenManager(cfg.JWTSecret, 7*24*time.Hour),
+		Logger:      log,
+		CORSOrigins: cfg.CORSOrigins,
+		Venue:       venue,
+		MaxPending:  3,
+	})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ready.Load() {
+			router.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"starting"}`))
+	})
+
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info("api listening", "addr", srv.Addr, "env", cfg.Env, "timezone", cfg.Timezone)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
 	if cfg.DemoResetDaily {
 		err = demo.Start(ctx, pool, loc, setup, log)
 	} else {
@@ -71,6 +113,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	ready.Store(true)
 
 	// Release unpaid holds every minute, even when nobody is browsing.
 	go func() {
@@ -90,29 +133,6 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
-	srv := &http.Server{
-		Addr: ":" + cfg.Port,
-		Handler: api.NewRouter(api.Deps{
-			Store:       st,
-			Tokens:      auth.NewTokenManager(cfg.JWTSecret, 7*24*time.Hour),
-			Logger:      log,
-			CORSOrigins: cfg.CORSOrigins,
-			Venue:       venue,
-			MaxPending:  3,
-		}),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-	errCh := make(chan error, 1)
-	go func() {
-		log.Info("api listening", "addr", srv.Addr, "env", cfg.Env, "timezone", cfg.Timezone)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
 	select {
 	case err := <-errCh:
 		return err
